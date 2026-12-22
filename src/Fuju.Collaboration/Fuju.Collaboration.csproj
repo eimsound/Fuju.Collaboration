@@ -1,0 +1,74 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Fuju.Collaboration</RootNamespace>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+
+    <!-- Trim and Native AOT safe: the analyzers' warnings are errors. -->
+    <IsAotCompatible>true</IsAotCompatible>
+
+    <!-- Fuju's checks for its own assemblies (Native AOT constructs, public API names, design values), from the Fuju package's analyzers. -->
+    <FujuFrameworkAssembly>true</FujuFrameworkAssembly>
+  </PropertyGroup>
+
+  <!--
+    The package. dotnet pack writes it and its symbols to artifacts/package/release/. The version is VersionPrefix with
+    a suffix: "dev" by default, -p:VersionSuffix=preview.1 for a preview, none with -p:FujuRelease=true for a release.
+  -->
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <VersionPrefix>0.1.0</VersionPrefix>
+    <VersionSuffix Condition="'$(VersionSuffix)' == '' and '$(FujuRelease)' != 'true'">dev</VersionSuffix>
+    <Description>Collaboration for Fuju applications: one host keeps the shared work and carries out the operations it permits, and every participant sees the current readings in an interface of their own, with an independent place in the work. Channels carry the messages an application defines.</Description>
+    <PackageTags>ui;gui;fuju;collaboration;multi-user;realtime</PackageTags>
+
+    <Authors>Fuju contributors</Authors>
+    <Copyright>Copyright 2026 Tryanks</Copyright>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+
+    <!-- The package's repository address is the checkout's git remote, or the one given with -p:RepositoryUrl; without either it has none. -->
+    <RepositoryType>git</RepositoryType>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+
+    <!-- Symbols in a .snupkg beside the package; source link from the SDK, with deterministic paths in CI. -->
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- A headless host needs the managed library. Windowed applications bring Fuju's build targets through their UI project. -->
+    <PackageReference Include="Fuju" Version="$(FujuVersion)" PrivateAssets="contentfiles;analyzers;build;buildTransitive" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Fuju.Collaboration.Tests" />
+  </ItemGroup>
+
+  <!--
+    The source generator and its analyzer (src/Fuju.Collaboration.Generators) run inside the compiler: here on the
+    library, and from the package, which carries them under analyzers/dotnet/cs, on the project that references it.
+    Nothing of them is a run-time dependency.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="../Fuju.Collaboration.Generators/Fuju.Collaboration.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all" />
+  </ItemGroup>
+
+  <Target Name="FujuCollaborationPackGenerators" BeforeTargets="_GetPackageFiles">
+    <MSBuild Projects="../Fuju.Collaboration.Generators/Fuju.Collaboration.Generators.csproj" Targets="GetTargetPath" Properties="Configuration=$(Configuration)">
+      <Output TaskParameter="TargetOutputs" ItemName="_FujuCollaborationGeneratorAssembly" />
+    </MSBuild>
+    <ItemGroup>
+      <None Include="@(_FujuCollaborationGeneratorAssembly)" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
+    </ItemGroup>
+  </Target>
+
+  <!-- In the package, at its root: the repository's licence, NOTICE and README.md, the package's page on nuget.org. -->
+  <ItemGroup>
+    <None Include="../../LICENSE;../../NOTICE;../../README.md" Pack="true" PackagePath="" Visible="false" />
+  </ItemGroup>
+
+</Project>
