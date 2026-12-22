@@ -1,0 +1,37 @@
+<Project Sdk="MSTest.Sdk">
+
+  <!-- The tests run with dotnet test, and as a Native AOT executable, the form an application ships in (dotnet publish). -->
+  <PropertyGroup>
+    <PublishAot>true</PublishAot>
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+    <FujuGenerateEntryPoint>false</FujuGenerateEntryPoint>
+  </PropertyGroup>
+
+  <!-- Fuju's native library for the system the tests run on, which a test executable links as an application does. -->
+  <PropertyGroup>
+    <_FujuNativeRid>$(RuntimeIdentifier)</_FujuNativeRid>
+    <_FujuNativeRid Condition="'$(_FujuNativeRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</_FujuNativeRid>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Fuju.Fluent" Version="$(FujuVersion)" />
+    <PackageReference Include="Fuju.Native.$(_FujuNativeRid)" Version="$(FujuVersion)" />
+    <PackageReference Include="Fuju.Testing" Version="$(FujuVersion)" />
+    <ProjectReference Include="../../src/Fuju.Collaboration/Fuju.Collaboration.csproj" />
+  </ItemGroup>
+
+  <!-- The generator as an analyzer. An application gets it with the package; a reference to the library's project does not bring it. -->
+  <ItemGroup>
+    <ProjectReference Include="../../src/Fuju.Collaboration.Generators/Fuju.Collaboration.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all" />
+  </ItemGroup>
+
+  <!-- The reconnection tests mount the guest window from BoardApp. The test runner supplies the entry point. -->
+  <ItemGroup>
+    <Compile Include="../../samples/Board/*.cs" Link="Board/%(Filename)%(Extension)" />
+    <Compile Include="../../samples/Counter/*.cs" Exclude="../../samples/Counter/CounterApp.cs" Link="Counter/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+</Project>

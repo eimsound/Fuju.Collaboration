@@ -1,0 +1,204 @@
+# Packs Fuju.Collaboration, checks the package, and when asked publishes it to nuget.org. Started by hand (Actions >
+# Release > Run workflow) on the commit to release. The version is VersionPrefix (the library's project file) with the
+# suffix given ("preview.1"), none with "release", or "dev" with neither.
+#
+# Nothing is published unless "publish" is ticked: the run stops after the package is made and checked, and it is kept
+# as the run's "packages" artifact. A run that publishes has a job, "gate", that the publishing job needs: the commit is
+# on main and passed "Build and test" (build.yml), which runs every test, so none is run again here; nuget.org does not
+# have the version yet; and the account to publish as is named.
+#
+# Publishing uses nuget.org's trusted publishing: the job exchanges GitHub's OIDC token for a short-lived key of the
+# nuget.org account named by the repository variable NUGET_USER, whose trusted publishing policy names this repository
+# and release.yml. There is no API key.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      suffix:
+        description: Version suffix for a preview, such as preview.1 (empty for a release or a dev build)
+        type: string
+        default: ''
+      release:
+        description: A release, without a suffix (FujuRelease=true)
+        type: boolean
+        default: false
+      publish:
+        description: Publish to nuget.org (otherwise only pack and check)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: 1
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_CLI_UI_LANGUAGE: en
+
+# bash with pipefail, so that a failing check inside a pipeline fails the step.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  pack:
+    name: Pack and check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Work out the version
+        id: version
+        env:
+          SUFFIX: ${{ inputs.suffix }}
+          RELEASE: ${{ inputs.release }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          project=src/Fuju.Collaboration/Fuju.Collaboration.csproj
+          prefix=$(sed -n 's:.*<VersionPrefix>\(.*\)</VersionPrefix>.*:\1:p' "$project")
+          [ -n "$prefix" ] || fail "$project has no VersionPrefix"
+          if [ -n "$SUFFIX" ] && [ "$RELEASE" = true ]; then fail "Give a suffix or release, not both"; fi
+          if [ -n "$SUFFIX" ]; then property="-p:VersionSuffix=$SUFFIX" version=$prefix-$SUFFIX
+          elif [ "$RELEASE" = true ]; then property=-p:FujuRelease=true version=$prefix
+          elif [ "$PUBLISH" = true ]; then fail "A dev build is not published: give a suffix or release"
+          else property=-p:VersionSuffix=dev version=$prefix-dev
+          fi
+          echo "property=$property" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Fuju.Collaboration $version" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Pack
+        env:
+          PROPERTY: ${{ steps.version.outputs.property }}
+        run: dotnet pack src/Fuju.Collaboration -c Release "$PROPERTY"
+
+      # The package and its symbols, at the version worked out above and from this commit. The package holds the library
+      # with its documentation, the generator where the compiler of a project that references it looks for it, and the
+      # commit's licence, NOTICE and README, and nothing else. It depends on Fuju alone, at the version of global.json,
+      # which the pack has just restored from nuget.org. The symbols have source link to the commit and no build
+      # machine's paths.
+      - name: Check the package
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          cd artifacts/package/release
+          package=Fuju.Collaboration.$VERSION.nupkg symbols=Fuju.Collaboration.$VERSION.snupkg
+          diff <(printf '%s\n' "$package" "$symbols") <(ls) || fail "The files differ from the expected set (< expected, > made)"
+
+          diff <(printf '%s\n' Fuju.Collaboration.nuspec LICENSE NOTICE README.md \
+              analyzers/dotnet/cs/Fuju.Collaboration.Generators.dll \
+              lib/net11.0/Fuju.Collaboration.dll lib/net11.0/Fuju.Collaboration.xml) \
+            <(unzip -Z1 "$package" | grep -vE '^(_rels/|package/|\[Content_Types\]\.xml$)' | LC_ALL=C sort) \
+            || fail "$package: its files differ from the expected set (< expected, > packed)"
+          for file in LICENSE NOTICE README.md; do
+            unzip -p "$package" "$file" | cmp - "$GITHUB_WORKSPACE/$file" || fail "$package: $file differs from the commit's"
+          done
+
+          nuspec=$(unzip -p "$package" Fuju.Collaboration.nuspec)
+          echo "$nuspec"
+          has() { grep -qF "$1" <<< "$nuspec" || fail "$package: its nuspec has no $1"; }
+          has '<id>Fuju.Collaboration</id>'
+          has "<version>$VERSION</version>"
+          has '<license type="expression">Apache-2.0</license>'
+          has '<readme>README.md</readme>'
+          has "<repository type=\"git\" url=\"$GITHUB_SERVER_URL/$GITHUB_REPOSITORY\""
+          has "commit=\"$GITHUB_SHA\""
+          fuju=$(jq -r '."msbuild-sdks"."Fuju.Sdk"' "$GITHUB_WORKSPACE/global.json")
+          diff <(echo "<dependency id=\"Fuju\" version=\"$fuju\"") <(grep -o '<dependency id="[^"]*" version="[^"]*"' <<< "$nuspec") \
+            || fail "$package: it has to depend on Fuju $fuju and nothing else (< expected, > packed)"
+
+          pdb=$RUNNER_TEMP/Fuju.Collaboration.pdb
+          unzip -p "$symbols" lib/net11.0/Fuju.Collaboration.pdb > "$pdb"
+          grep -aqF "raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/*" "$pdb" || fail "$symbols: no source link to the commit"
+          ! grep -aqF /home/runner/ "$pdb" || fail "$symbols: it holds a build machine's path"
+          ls -l >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages
+          path: artifacts/package/release/*
+          if-no-files-found: error
+
+  gate:
+    name: Check that it can be published
+    needs: pack
+    if: inputs.publish
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      # The commit is main or an ancestor of it when main is "identical" to it or "ahead" of it.
+      - name: The commit is on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...main" --jq .status)
+          case "$status" in
+            identical|ahead) ;;
+            *) echo "::error::$GITHUB_SHA is not on main (compared with it, main is $status)"; exit 1 ;;
+          esac
+
+      # Only a run of a push counts: a pull request's run checks the pull request merged into its base, not the commit.
+      - name: The commit passed Build and test
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?head_sha=$GITHUB_SHA&per_page=100" \
+            --jq '[.workflow_runs[] | select(.event == "push" and .conclusion == "success")] | length')
+          [ "$runs" -gt 0 ] || { echo "::error::Build and test (build.yml) has no successful run for $GITHUB_SHA pushed to main"; exit 1; }
+
+      # The push passes over a version that is there, and nothing would be published. nuget.org answers 404 for a package
+      # it has no version of.
+      - name: nuget.org does not have the version
+        env:
+          VERSION: ${{ needs.pack.outputs.version }}
+        run: |
+          code=$(curl -sS -o "$RUNNER_TEMP/versions.json" -w '%{http_code}' https://api.nuget.org/v3-flatcontainer/fuju.collaboration/index.json)
+          case "$code" in
+            200) ! grep -qiF "\"$VERSION\"" "$RUNNER_TEMP/versions.json" || { echo "::error::nuget.org already has Fuju.Collaboration $VERSION"; exit 1; } ;;
+            404) ;;
+            *) echo "::error::nuget.org answered $code when asked for the versions of Fuju.Collaboration"; exit 1 ;;
+          esac
+
+      - name: The nuget.org account is named
+        env:
+          NUGET_USER: ${{ vars.NUGET_USER }}
+        run: '[ -n "$NUGET_USER" ] || { echo "::error::The repository variable NUGET_USER (the nuget.org profile name) is not set"; exit 1; }'
+
+  publish:
+    name: Publish to nuget.org
+    needs: [pack, gate]
+    if: inputs.publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: packages
+
+      - name: Log in to nuget.org
+        id: login
+        uses: NuGet/login@v1
+        with:
+          user: ${{ vars.NUGET_USER }}
+
+      # dotnet nuget push sends the .snupkg beside the package to the symbol server. --skip-duplicate lets a re-run of
+      # this job send the symbols that a failed run left behind after the package.
+      - name: Push
+        env:
+          NUGET_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: dotnet nuget push "packages/*.nupkg" --api-key "$NUGET_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate

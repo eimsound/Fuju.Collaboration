@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Fuju.Collaboration/Fuju.Collaboration.csproj" />
+    <Project Path="src/Fuju.Collaboration.Generators/Fuju.Collaboration.Generators.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Fuju.Collaboration.Tests/Fuju.Collaboration.Tests.csproj" />
+  </Folder>
+  <Folder Name="/samples/">
+    <Project Path="samples/Board/Board.csproj" />
+    <Project Path="samples/Counter/Counter.csproj" />
+  </Folder>
+</Solution>

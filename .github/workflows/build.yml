@@ -1,0 +1,101 @@
+# Builds the solution on each system against Fuju's packages on nuget.org and runs its tests, and on Linux x64 packs the
+# library. A job of its own runs the tests as a Native AOT executable, the form an application ships in; the library's
+# code is the same on every system, so one system is enough for that. A skipped test fails its job.
+#
+# The tests mount the interface with Fuju.Testing, which opens no window, and Fuju's native library is linked with the C
+# toolchain the hosted images have. Each job's steps are what a contributor runs on that system (CONTRIBUTING.md), and a
+# commit is released only after this workflow passed on it (release.yml).
+name: Build and test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# A pull request's newer push cancels its older run; on main a run always finishes, and of the pushes made meanwhile
+# only the newest waits for it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: 1
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_CLI_UI_LANGUAGE: en
+
+# bash with pipefail, so that a failing command inside a pipeline fails the step.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: ${{ matrix.system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: Linux x64
+            runner: ubuntu-24.04
+            pack: true
+          - system: Linux arm64
+            runner: ubuntu-24.04-arm
+          - system: Windows x64
+            runner: windows-2025
+          - system: macOS arm64
+            runner: xcode-27
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Restore
+        run: dotnet restore Fuju.Collaboration.slnx
+
+      - name: Build
+        run: dotnet build Fuju.Collaboration.slnx --no-restore
+
+      # Fails when a test fails, and when the summary does not say that none was skipped.
+      - name: Test
+        run: |
+          dotnet test --solution Fuju.Collaboration.slnx --no-build --no-ansi 2>&1 | tee "$RUNNER_TEMP/test.log"
+          grep -Eq '^[[:space:]]*skipped:[[:space:]]*0[[:space:]]*$' "$RUNNER_TEMP/test.log" || { echo "::error::Skipped tests are forbidden on CI"; exit 1; }
+
+      # The tests take the generator from its project, so the listing is what shows that the package has it: unzip fails
+      # when the file is not there.
+      - name: Pack
+        if: matrix.pack
+        run: |
+          dotnet pack src/Fuju.Collaboration -c Release
+          ls -l artifacts/package/release >> "$GITHUB_STEP_SUMMARY"
+          unzip -l artifacts/package/release/Fuju.Collaboration.*.nupkg analyzers/dotnet/cs/Fuju.Collaboration.Generators.dll
+
+  native-aot:
+    name: Linux x64, Native AOT
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Install the Native AOT toolchain
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang zlib1g-dev
+
+      # A trim or Native AOT warning anywhere in the program is an error.
+      - name: Publish the tests
+        run: dotnet publish tests/Fuju.Collaboration.Tests -c Release -r linux-x64
+
+      - name: Test
+        run: |
+          artifacts/publish/Fuju.Collaboration.Tests/release_linux-x64/Fuju.Collaboration.Tests --no-ansi 2>&1 | tee "$RUNNER_TEMP/test.log"
+          grep -Eq '^[[:space:]]*skipped:[[:space:]]*0[[:space:]]*$' "$RUNNER_TEMP/test.log" || { echo "::error::Skipped tests are forbidden on CI"; exit 1; }
