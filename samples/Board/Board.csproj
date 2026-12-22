@@ -1,0 +1,16 @@
+<Project Sdk="Fuju.Sdk">
+
+  <!--
+    A board that two people work on at once, each in an application of their own on the same computer. It is one
+    application, started twice; BoardApp.cs says how. Made and published as the Counter sample is.
+  -->
+
+  <PropertyGroup>
+    <RootNamespace>BoardSample</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/Fuju.Collaboration/Fuju.Collaboration.csproj" />
+  </ItemGroup>
+
+</Project>

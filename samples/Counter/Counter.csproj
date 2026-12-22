@@ -1,0 +1,20 @@
+<Project Sdk="Fuju.Sdk">
+
+  <!--
+    One number that two people add to, each with an interface of their own. The host keeps the number; Ada joins it
+    where it runs and Ben over a connection, here one in memory so that both are in one window.
+
+    Made as an application is: Fuju.Sdk (its version is in global.json) references Fuju, Fuju.Fluent and the platform
+    package of the system the build targets. Run it with dotnet run; publish it as one Native AOT executable with
+    dotnet publish -c Release.
+  -->
+
+  <PropertyGroup>
+    <RootNamespace>CounterSample</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/Fuju.Collaboration/Fuju.Collaboration.csproj" />
+  </ItemGroup>
+
+</Project>
