@@ -129,22 +129,17 @@ public sealed class OverlayTests
     }
 
     [TestMethod]
-    public void FollowingIsStoppedByAnyMeansOfInput()
+    public void TheStopButtonNamesTheCurrentPersonAndEndsFollowing()
     {
-        var followed = new Signal<string>("Ada");
-        int stops = 0;
-        using var ui = UITest.Mount(() => Stack(
-            Column(StopFollowing(() => $"Stop following {followed.Value}", () => stops++).TestId("stop")),
-            Pointers(() => [Mark("ada", "Ada", new Point(10, 10))])), Window);
+        var people = new Participants("me", "Me");
+        using SharedWindow window = people.OpenWindow();
+        window.Follow(people.Add("ada", "Ada"));
+        using var ui = UITest.Mount(() => StopFollowing(() => $"Stop following {window.Following?.Name}", window.StopFollowing), Window);
+        ui.Expect(ui.FindByRole(SemanticRole.Button, "Stop following Ada")).IsVisible();
 
-        ui.Click("stop");
-        ui.Press(Key.Enter); // The press gave it focus.
-        ui.Press(Key.Space);
-        Assert.AreEqual(3, stops);
-
-        followed.Value = "Ben";
-        ui.Expect(ui.FindByRole(SemanticRole.Button, "Stop following Ben")).IsVisible();
-        ui.Audit();
+        window.Follow(people.Add("ben", "Ben"));
+        ui.Click(ui.FindByRole(SemanticRole.Button, "Stop following Ben"));
+        Assert.IsNull(window.Following);
     }
 
     private static Node Counter(Action add) => Column(

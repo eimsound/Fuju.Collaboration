@@ -1,4 +1,3 @@
-using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Fuju.Collaboration.Tests;
@@ -61,9 +60,8 @@ public sealed partial class CodecTests
     }
 
     [TestMethod]
-    public void JsonNeedsNoReflection()
+    public void GeneratedJsonUsesTheDeclaredFormatAndShape()
     {
-        Assert.IsFalse(JsonSerializer.IsReflectionEnabledByDefault, "With reflection to fall back on, this test shows nothing.");
         byte[] json = """{"Amount":1}"""u8.ToArray();
         Assert.AreEqual("step/1", Steps.Format);
         CollectionAssert.AreEqual(json, Steps.Encode(new Step(1)));

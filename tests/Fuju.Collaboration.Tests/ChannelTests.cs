@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Threading.Channels;
 
 namespace Fuju.Collaboration.Tests;
 
@@ -170,11 +171,12 @@ public sealed class ChannelTests
         ];
         await using var host = new Host("test");
         await using var bob = await JoinAsync(host, "bob");
-        var answers = new ConcurrentQueue<string>();
-        bob.PublishDenied += (_, _) => answers.Enqueue("denied");
+        var answers = Channel.CreateUnbounded<string>();
+        bob.PublishDenied += (_, _) => answers.Writer.TryWrite("denied");
         foreach (var ours in declarations)
         {
-            await using var output = host.Open(ours, "x", canSubscribe: _ => true, canPublish: _ => true, received: (_, _) => answers.Enqueue("taken"));
+            await using var output = host.Open(ours, "x", canSubscribe: _ => true, canPublish: _ => true,
+                received: (_, _) => answers.Writer.TryWrite("taken"));
             foreach (var theirs in declarations)
             {
                 var end = ChannelEnd.None;
@@ -188,8 +190,7 @@ public sealed class ChannelTests
                 }
                 Assert.AreEqual(theirs == ours ? ChannelEnd.None : ChannelEnd.Format, end);
                 Assert.IsTrue(bob.Publish(theirs, "x", [1]));
-                await Until(() => !answers.IsEmpty);
-                Assert.IsTrue(answers.TryDequeue(out string? answer));
+                string answer = await answers.Reader.ReadAsync().AsTask().WaitAsync(Patience);
                 Assert.AreEqual(theirs == ours ? "taken" : "denied", answer);
             }
         }
@@ -245,20 +246,22 @@ public sealed class ChannelTests
         await using var bob = await JoinAsync(host, "bob");
         await using var x = host.Open(Ordered, "x", canSubscribe: _ => true);
         await using var y = host.Open(Ordered, "y", canSubscribe: _ => true);
-        var received = new ConcurrentQueue<string>();
-        await using var one = await alice.SubscribeAsync(Ordered, "x", n => received.Enqueue($"alice x {n}"));
-        await using var two = await bob.SubscribeAsync(Ordered, "x", n => received.Enqueue($"bob x {n}"));
-        await using var three = await bob.SubscribeAsync(Ordered, "y", n => received.Enqueue($"bob y {n}"));
+        var aliceX = new ConcurrentQueue<int>();
+        var bobX = new ConcurrentQueue<int>();
+        var bobY = new ConcurrentQueue<int>();
+        await using var one = await alice.SubscribeAsync(Ordered, "x", aliceX.Enqueue);
+        await using var two = await bob.SubscribeAsync(Ordered, "x", bobX.Enqueue);
+        await using var three = await bob.SubscribeAsync(Ordered, "y", bobY.Enqueue);
 
         x.Publish(1);
         x.SendTo("bob", 2);
         y.SendTo("alice", 3);
         y.Publish(4);
         x.Publish(5);
-        await Until(() => received.Count == 6);
-        CollectionAssert.AreEqual(new[] { "alice x 1", "alice x 5" }, received.Where(r => r.StartsWith("alice")).ToArray());
-        CollectionAssert.AreEqual(new[] { "bob x 1", "bob x 2", "bob x 5" }, received.Where(r => r.StartsWith("bob x")).ToArray());
-        CollectionAssert.AreEqual(new[] { "bob y 4" }, received.Where(r => r.StartsWith("bob y")).ToArray());
+        await Until(() => aliceX.Count + bobX.Count + bobY.Count == 6);
+        CollectionAssert.AreEqual(new[] { 1, 5 }, aliceX.ToArray());
+        CollectionAssert.AreEqual(new[] { 1, 2, 5 }, bobX.ToArray());
+        CollectionAssert.AreEqual(new[] { 4 }, bobY.ToArray());
     }
 
     [TestMethod]

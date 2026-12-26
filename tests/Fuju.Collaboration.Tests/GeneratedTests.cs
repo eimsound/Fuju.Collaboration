@@ -109,19 +109,20 @@ public sealed class GeneratedTests
         var tally = new Tally();
         await using var host = new Host("generated/1");
         using var published = host.ExposeTally("tally", tally, canRead: _ => true, canInvoke: (_, _) => true);
-        await using Session ada = await host.JoinLocalAsync("ada");
         await using Session ben = await JoinAsync(host, "ben");
-        using TallyProxy adas = ada.OpenTally("tally");
-        using TallyProxy bens = ben.OpenTally("tally");
+        using TallyProxy view = ben.OpenTally("tally");
 
-        await Task.WhenAll(adas.Add(1).Completion, bens.Add(1).Completion);
-        await Reaches(adas.Reading, () => adas.Value == 2);
-        await Reaches(bens.Reading, () => bens.Value == 2);
+        const long amount = 5_000_000_000;
+        Assert.AreEqual(Outcome.Applied, (await view.Add(amount).Completion).Outcome);
+        await Reaches(view.Reading, () => view.Value == amount);
 
-        tally.Correct(5_000_000_000);
+        // A participant can ask by name even for a method the proxy does not offer.
+        Request correction = ben.Send("tally", nameof(Tally.Correct), Codecs.Int64, 7L);
+        Assert.AreEqual(Outcome.Rejected, (await correction.Completion).Outcome);
+        Assert.AreEqual(amount, tally.Value);
+        tally.Correct(7);
         published.Refresh();
-        await Reaches(adas.Reading, () => adas.Value == 5_000_000_000);
-        await Reaches(bens.Reading, () => bens.Value == 5_000_000_000);
+        await Reaches(view.Reading, () => view.Value == 7);
     }
 
     [TestMethod]

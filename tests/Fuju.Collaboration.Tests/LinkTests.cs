@@ -195,8 +195,6 @@ public sealed class LinkTests
         connection.Let(10);
         foreach (int id in (int[])[2, 4, 5, 6, 7])
             Assert.AreEqual(id, (await connection.NextAsync()).Id);
-        await Task.Delay(20); // A word too many would have come by now.
-        Assert.AreEqual(3, words);
 
         // With room for a single packet, each one is refused while the one before it is being taken over, and nothing but
         // the word gets it sent.
@@ -220,6 +218,7 @@ public sealed class LinkTests
         PostTheRest();
         await UntilAsync(() => Volatile.Read(ref arrived) == Packets);
         await sender.DisposeAsync();
+        Assert.AreEqual(3, Volatile.Read(ref words), "One notification per pair of refusals.");
     }
 
     [TestMethod]
@@ -714,9 +713,10 @@ public sealed class LinkTests
     }
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task AConnectionThatIsStuckDoesNotKeepTheLinkFromEnding(bool broken)
+    public Task AConnectionThatIsStuckDoesNotKeepTheLinkFromEnding() =>
+        Task.WhenAll(CloseStuckLinkAsync(broken: false), CloseStuckLinkAsync(broken: true));
+
+    private static async Task CloseStuckLinkAsync(bool broken)
     {
         // Broken, it fails to send and never says that the other side has left. Otherwise it does not even fail.
         var connection = new HeldConnection { Stuck = true, Broken = broken };
@@ -730,7 +730,7 @@ public sealed class LinkTests
         else
             link.Close();
         await end.ClosedAsync();
-        Assert.AreEqual(1, connection.Disposals);
+        Assert.AreEqual(1, connection.Disposals, broken ? "After a failed send" : "After an explicit close");
     }
 
     private static Packet Record(long id) => new(Kind.Record, Id: id);
