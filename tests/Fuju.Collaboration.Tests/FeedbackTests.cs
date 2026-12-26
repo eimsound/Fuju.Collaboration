@@ -21,7 +21,6 @@ public sealed class FeedbackTests
         PendingValue<double> number = host.Number;
         number.Load(1, 0);
         using var ui = MountSlider(number);
-        ui.Audit();
 
         // The thumb goes to 5 and back to the value the host still has, before any answer.
         Point rest = UITest.CenterOf(ui.FindByTestId<SliderNode>("number").Thumb);

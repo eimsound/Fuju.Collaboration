@@ -582,9 +582,10 @@ public sealed class PresenceTests
         helper.Selection = [new SharedSelection("list", "count")];
         helper.View = new SharedView("home", AreaView.AtItem("list", "count"));
         room.Deliver();
-        bob.Window.Follow(bob.People.Find("helper")!);
+        Participant before = bob.People.Find("helper")!;
+        bob.Window.Follow(before);
         room.Deliver();
-        Assert.AreEqual("count", bob.Area.Goal?.Item);
+        Assert.AreEqual(("count", "count", "count"), (before.Pointer?.Item, before.Selection.Single().Item, bob.Area.Goal?.Item));
 
         room.Host.Remove(helper);
         Assert.IsTrue(bob.Down.TryTake(out PresenceUpdate left) && left.HasLeft);

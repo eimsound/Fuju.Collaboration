@@ -129,7 +129,8 @@ public sealed partial class HostDesk : Component
 
 /// <summary>Ben's window. It looks for Ada's board until it finds it, and again whenever the connection is lost.</summary>
 /// <param name="connect">Connects to Ada's board, or throws when it cannot be reached now.</param>
-public sealed partial class GuestDesk(Func<CancellationToken, Task<IConnection>> connect) : Component
+/// <param name="clock">The clock for the pause before trying again. Defaults to the system clock.</param>
+public sealed partial class GuestDesk(Func<CancellationToken, Task<IConnection>> connect, TimeProvider? clock = null) : Component
 {
     [State] public partial string Status { get; private set; } = "";
 
@@ -191,7 +192,7 @@ public sealed partial class GuestDesk(Func<CancellationToken, Task<IConnection>>
                 };
             }
 
-            await Task.Delay(LocalLink.RetryDelay, closed);
+            await Task.Delay(LocalLink.RetryDelay, clock ?? TimeProvider.System, closed);
         }
     }
 

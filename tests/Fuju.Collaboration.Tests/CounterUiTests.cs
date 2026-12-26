@@ -13,21 +13,30 @@ namespace Fuju.Collaboration.Tests;
 public sealed class CounterUiTests
 {
     [TestMethod]
-    public void TwoPeopleWhoPressAtTheSameNumberBothCount()
+    public void PressingTogetherSharesTheCountAndKeepsDetailsLocal()
     {
         using UITest ui = UITest.Mount(() => new CounterDemo());
         WaitForBoth(ui, "0");
+        ui.Expand("details:ada");
 
         // Both press while they still see 0. If each asked for "one more than I see", the number would end at 1.
         Press(ui, "add:ada");
         Press(ui, "add:ben");
 
         WaitForBoth(ui, "2");
-        ui.Expand("details:ada");
-        ui.Expand("details:ben");
+        ui.Expect("details:ada").IsExpanded();
+        ui.Expect("details:ben").IsCollapsed();
+        ui.Expect("added:ben").IsAbsent();
         WaitFor(ui, "added:ada", "Added by you: 1");
+        ui.Expand("details:ben");
         WaitFor(ui, "added:ben", "Added by you: 1");
         ui.Audit();
+
+        ui.Collapse("details:ada");
+        ui.Click("add:ben");
+        WaitForBoth(ui, "3");
+        ui.Expect("details:ada").IsCollapsed();
+        ui.Expect("details:ben").IsExpanded();
     }
 
     [TestMethod]
@@ -45,29 +54,6 @@ public sealed class CounterUiTests
         ui.Expand("details:ben");
         WaitFor(ui, "added:ben", "Added by you: 4");
         ui.Expect("added:ada").HasText("Added by you: 0");
-    }
-
-    [TestMethod]
-    public void OpeningDetailsIsNotShared()
-    {
-        using UITest ui = UITest.Mount(() => new CounterDemo());
-        WaitForBoth(ui, "0");
-
-        ui.Expand("details:ada");
-        ui.Click("add:ada"); // Reaches Ben after anything the opening could have sent.
-        WaitForBoth(ui, "1");
-
-        ui.Expect("details:ada").IsExpanded();
-        ui.Expect("details:ben").IsCollapsed();
-        ui.Expect("added:ben").IsAbsent();
-
-        ui.Expand("details:ben");
-        ui.Collapse("details:ada");
-        ui.Click("add:ben");
-        WaitForBoth(ui, "2");
-
-        ui.Expect("details:ada").IsCollapsed();
-        ui.Expect("details:ben").IsExpanded();
     }
 
     [TestMethod]

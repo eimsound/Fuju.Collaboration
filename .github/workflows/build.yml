@@ -46,7 +46,7 @@ jobs:
           - system: Windows x64
             runner: windows-2025
           - system: macOS arm64
-            runner: xcode-27
+            runner: macos-26
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:
@@ -60,12 +60,12 @@ jobs:
         run: dotnet restore Fuju.Collaboration.slnx
 
       - name: Build
-        run: dotnet build Fuju.Collaboration.slnx --no-restore
+        run: dotnet build Fuju.Collaboration.slnx -c Release --no-restore
 
       # Fails when a test fails, and when the summary does not say that none was skipped.
       - name: Test
         run: |
-          dotnet test --solution Fuju.Collaboration.slnx --no-build --no-ansi 2>&1 | tee "$RUNNER_TEMP/test.log"
+          dotnet test --solution Fuju.Collaboration.slnx -c Release --no-build --no-ansi 2>&1 | tee "$RUNNER_TEMP/test.log"
           grep -Eq '^[[:space:]]*skipped:[[:space:]]*0[[:space:]]*$' "$RUNNER_TEMP/test.log" || { echo "::error::Skipped tests are forbidden on CI"; exit 1; }
 
       # The tests take the generator from its project, so the listing is what shows that the package has it: unzip fails
@@ -73,7 +73,7 @@ jobs:
       - name: Pack
         if: matrix.pack
         run: |
-          dotnet pack src/Fuju.Collaboration -c Release
+          dotnet pack src/Fuju.Collaboration -c Release --no-build
           ls -l artifacts/package/release >> "$GITHUB_STEP_SUMMARY"
           unzip -l artifacts/package/release/Fuju.Collaboration.*.nupkg analyzers/dotnet/cs/Fuju.Collaboration.Generators.dll
 
@@ -88,8 +88,12 @@ jobs:
         with:
           global-json-file: global.json
 
-      - name: Install the Native AOT toolchain
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang zlib1g-dev
+      - name: Check the Native AOT toolchain
+        run: |
+          if ! command -v clang >/dev/null || ! pkg-config --exists zlib; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends clang zlib1g-dev
+          fi
 
       # A trim or Native AOT warning anywhere in the program is an error.
       - name: Publish the tests

@@ -129,10 +129,11 @@ public sealed class AreaTests
             return new Rect(text.PointToWindow(at.Origin), at.Size);
         }
 
-        // Every line with a selected character, found by asking for each character.
+        // Ask for each selected character until the lines pass the bottom of the view.
         void IsMarked(int start, int end)
         {
-            Rect[] inSight = [.. Enumerable.Range(start, end - start).Select(At).Where(at => at.Bottom > 0 && at.Y < 120)
+            Rect[] inSight = [.. Enumerable.Range(start, end - start).Select(At)
+                .TakeWhile(static at => at.Y < 120).Where(static at => at.Bottom > 0)
                 .Select(static at => new Rect(0, MathF.Max(at.Y, 0), 0, MathF.Min(at.Bottom, 120) - MathF.Max(at.Y, 0))).Distinct()];
             Assert.IsGreaterThan(3, inSight.Length);
             CollectionAssert.AreEqual(inSight, marks.Single().Selection.Select(static at => new Rect(0, at.Y, 0, at.Height)).ToArray());

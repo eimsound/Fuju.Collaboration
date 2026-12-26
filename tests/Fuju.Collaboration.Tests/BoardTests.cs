@@ -214,27 +214,25 @@ public sealed class BoardTests
     private sealed class BensWindow : IDisposable
     {
         private IConnection? _connection;
-        private TaskCompletionSource _returns = new();
 
         public BensWindow(Func<Host> createHost)
         {
             Host host = null!;
-            _returns.SetResult();
-            Ui = UITest.Mount(() =>
+            Ui = UITest.Mount(clock =>
             {
                 host = createHost();
                 host.Disconnected += host.Forget;
-                return new GuestDesk(ConnectAsync);
+                return new GuestDesk(ConnectAsync, clock);
             }, new Size(520, 640));
             Host = host;
             WaitFor("board-title", "Our board");
 
-            async Task<IConnection> ConnectAsync(CancellationToken closed)
+            Task<IConnection> ConnectAsync(CancellationToken closed)
             {
-                await _returns.Task.WaitAsync(closed);
                 (IConnection hostEnd, IConnection guestEnd) = Connections.Pair();
                 _ = host.AcceptAsync(hostEnd, "ben", closed);
-                return _connection = guestEnd;
+                _connection = guestEnd;
+                return Task.FromResult(guestEnd);
             }
         }
 
@@ -244,15 +242,15 @@ public sealed class BoardTests
 
         public void LoseConnection()
         {
-            _returns = new TaskCompletionSource();
             Ui.Await(_connection!.DisposeAsync().AsTask());
             WaitFor("offline", "Not connected");
+            Ui.RunUntil(() => Ui.Time.ActiveTimers > 0);
         }
 
         /// <summary>Lets the window find the board again, and waits until it shows the new session.</summary>
         public void Return()
         {
-            _returns.SetResult();
+            Ui.AdvanceTime(LocalLink.RetryDelay);
             Ui.RunUntil(() => Ui.TryFind(static node => node.TestIdentifier == "offline") is null);
         }
 
