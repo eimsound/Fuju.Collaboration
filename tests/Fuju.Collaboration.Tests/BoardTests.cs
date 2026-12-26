@@ -214,6 +214,7 @@ public sealed class BoardTests
     private sealed class BensWindow : IDisposable
     {
         private IConnection? _connection;
+        private volatile bool _forgotten;
 
         public BensWindow(Func<Host> createHost)
         {
@@ -221,7 +222,12 @@ public sealed class BoardTests
             Ui = UITest.Mount(clock =>
             {
                 host = createHost();
-                host.Disconnected += host.Forget;
+                host.Disconnected += participant =>
+                {
+                    host.Forget(participant);
+                    if (participant == "ben")
+                        _forgotten = true;
+                };
                 return new GuestDesk(ConnectAsync, clock);
             }, new Size(520, 640));
             Host = host;
@@ -242,9 +248,11 @@ public sealed class BoardTests
 
         public void LoseConnection()
         {
+            _forgotten = false;
             Ui.Await(_connection!.DisposeAsync().AsTask());
             WaitFor("offline", "Not connected");
-            Ui.RunUntil(() => Ui.Time.ActiveTimers > 0);
+            // Both ends must see the disconnect before Ben can rejoin under the same name.
+            Ui.RunUntil(() => _forgotten && Ui.Time.ActiveTimers > 0);
         }
 
         /// <summary>Lets the window find the board again, and waits until it shows the new session.</summary>
