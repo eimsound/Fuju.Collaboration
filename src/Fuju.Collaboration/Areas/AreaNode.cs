@@ -406,21 +406,7 @@ internal sealed class AreaNode : Node
     }
 
     /// <summary>The header a list keeps in sight while the rows of its section pass under it, or null.</summary>
-    private static Node? PinnedHeader(ListNode list)
-    {
-        if (list.PinnedHeaderIndex < 0)
-            return null;
-
-        // The rows are in the list's order, and of those before the header none reaches into the viewport.
-        Rect area = Viewport(list);
-        foreach (Node row in list.Children)
-        {
-            if (row.IsVisible && Clip(row.BoundsInWindow, area) is { Width: > Rounding, Height: > Rounding })
-                return row;
-        }
-
-        return null;
-    }
+    private static Node? PinnedHeader(ListNode list) => list.PinnedHeaderIndex is >= 0 and var index ? list.MaterializedNode(index) : null;
 
     private void GoTo(in AreaView goal, ItemNode? item, int index)
     {

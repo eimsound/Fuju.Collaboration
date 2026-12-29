@@ -1,3 +1,4 @@
+using System.Buffers;
 using Fuju.Input;
 
 namespace Fuju.Collaboration;
@@ -84,18 +85,25 @@ internal sealed class ItemNode : Node
             return true;
         }
 
-        // Fuju tells where a range is on its first line: go from one line to the next, over those that are in sight.
-        float top = node.PointFromWindow(visible.Origin).Y, bottom = node.PointFromWindow(new Point(visible.Right, visible.Bottom)).Y;
-        for (at = FirstBelow(text, at, end, top); at < end;)
+        // A line each, in the text's order. While the last one given is still in sight and more may follow, they are
+        // asked for again with room for more: a range is on no more lines than it has characters and one, and a line
+        // past what is in sight is not needed.
+        float bottom = node.PointFromWindow(new Point(visible.Right, visible.Bottom)).Y;
+        Span<Rect> lines = stackalloc Rect[32];
+        Rect[]? rented = null;
+        int count = text.TextBounds(at, end - at, lines);
+        while (count == lines.Length && lines.Length <= end - at && lines[count - 1].Y < bottom)
         {
-            Rect line = text.TextBounds(at, 0);
-            if (line.Y >= bottom)
-                break;
-            int next = Math.Max(at + 1, FirstBelow(text, at, end, line.Bottom)); // Onwards, whatever a control answers.
-            Add(text.TextBounds(at, next - at));
-            at = next;
+            if (rented is not null)
+                ArrayPool<Rect>.Shared.Return(rented);
+            lines = rented = ArrayPool<Rect>.Shared.Rent(lines.Length * 2);
+            count = text.TextBounds(at, end - at, lines);
         }
 
+        foreach (Rect line in lines[..count])
+            Add(line);
+        if (rented is not null)
+            ArrayPool<Rect>.Shared.Return(rented);
         return true;
 
         void Add(Rect line)
@@ -134,33 +142,6 @@ internal sealed class ItemNode : Node
         else if (_area is { } area && area.Items.TryGetValue(Name, out ItemNode? shown) && shown == this)
             area.Items.Remove(Name);
         _area = null;
-    }
-
-    /// <summary>
-    /// The first index from <paramref name="at"/> on whose line ends below a height in the text's node, or
-    /// <paramref name="end"/>.
-    /// </summary>
-    private static int FirstBelow(ITextInputTarget text, int at, int end, float y)
-    {
-        // An index further on is never on an earlier line. The next line is mostly some dozens of characters away.
-        int first = at, step = 64;
-        while (at < end && text.TextBounds(at, 0).Bottom <= y)
-        {
-            first = at + 1;
-            at = Math.Min(end, at + step);
-            step *= 2;
-        }
-
-        while (first < at)
-        {
-            int middle = first + ((at - first) / 2);
-            if (text.TextBounds(middle, 0).Bottom <= y)
-                first = middle + 1;
-            else
-                at = middle;
-        }
-
-        return at;
     }
 
     private static Node? FindText(Node node)
