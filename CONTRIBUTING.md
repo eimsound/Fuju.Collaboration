@@ -37,9 +37,10 @@ dotnet pack src/Fuju.Collaboration -c Release
 The third and fourth lines run the tests as a Native AOT executable, the form an application ships in; use your system's
 runtime identifier. The last writes the package and its symbols to `artifacts/package/release/`.
 
-`.github/workflows/build.yml` runs the same on every push to `main` and every pull request: the tests on Linux x64,
-Linux arm64, Windows x64 and macOS arm64, and as a Native AOT executable on Linux x64. A skipped test fails the run, so
-a test that cannot reach its verdict on a CI machine is left out, not skipped.
+`.github/workflows/build.yml` runs on every push to `main` and every pull request, on Linux arm64: it builds the
+solution and runs the tests once, as a Native AOT executable. The library's code is the same on every system, so one
+system runs them. A skipped test fails the run, so a test that cannot reach its verdict on a CI machine is left out, not
+skipped. The package is packed and checked when it is released.
 
 ## Releasing
 
