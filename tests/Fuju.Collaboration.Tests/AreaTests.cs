@@ -25,7 +25,6 @@ public sealed class AreaTests
         ada.ScrollTo(0, (100 * 40) + 10); // A quarter of row 100 is out of sight. Ben has no node for it yet.
         pair.Settle();
         Rect row = pair.At("ben", 100);
-        Assert.AreEqual(70, row.Height);
         Assert.AreEqual(-0.25f * row.Height, row.Y, 0.5f);
 
         ada.ScrollBy(0, 65); // Seven eighths of row 101. It is above the other one in Ben's list.

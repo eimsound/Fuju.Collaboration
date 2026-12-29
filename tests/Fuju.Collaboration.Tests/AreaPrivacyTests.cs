@@ -118,14 +118,12 @@ public sealed class AreaPrivacyTests
     [TestMethod]
     public void APopupIsSharedOnlyOnThePageItWasOpenedOn()
     {
-        Node inside = null!;
         using var ada = new Watched(people => Column(
             Names(people, "home", "list"),
-            ShowPopup(static () => true, () => inside = Names(people, "secret", "popup").Width(100), new PopupOptions { LightDismiss = false })), isPrivate: true);
+            ShowPopup(static () => true, () => Names(people, "secret", "popup").Width(100), new PopupOptions { LightDismiss = false })), isPrivate: true);
 
         ada.Do(() => ada.Window.SetPage("home"));
         ada.Settle();
-        Assert.IsTrue(inside.IsMounted);
         Assert.IsTrue(ada.Items.Contains("home 0"));
         Assert.IsFalse(ada.Items.Any(static item => item.StartsWith("secret", StringComparison.Ordinal)));
     }

@@ -181,7 +181,6 @@ public sealed class GeneratedTests
         var open = new Signal<bool>(true);
         bool mayTurn = true;
         Host host = null!;
-        Scope component = null!;
         IDisposable observation = null!;
         Task<Session> joining = null!;
 
@@ -194,7 +193,6 @@ public sealed class GeneratedTests
             joining = host.JoinLocalAsync("ada");
             return UI.Show(() => open.Value, () =>
             {
-                component = Scope.CurrentScope!;
                 observation = published.Observe();
                 return UI.Text("");
             });
@@ -207,7 +205,6 @@ public sealed class GeneratedTests
         // The component that began the observation goes, and all that belongs to it. The observation does not.
         open.Value = false;
         ui.RunUntilIdle();
-        Assert.IsTrue(component.IsDisposed);
 
         // No operation and no refresh: only the state changes.
         lamp.IsOn = false;

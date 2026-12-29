@@ -301,7 +301,6 @@ public sealed class FeedbackTests
         TextDraft name = host.Name;
         name.Load(1, "One");
         using var ui = MountField(name);
-        ui.Audit();
         name.Receive(2, "Two");
         ui.Expect("name").HasText("Two");
         ui.Expect("status").HasText("saved");

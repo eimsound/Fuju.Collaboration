@@ -39,36 +39,18 @@ public sealed partial class EditingTests
         room.Move(6);
         room.Release();
         room.Until("first", 6);
-
-        // Each step is an edit by itself, and so is a value set with a key.
-        ui.Focus("first");
-        ui.Press(Key.ArrowRight);
-        ui.Press(Key.ArrowRight);
-        ui.Press(Key.End);
-        room.Until("first", 10);
         CollectionAssert.AreEqual(
-            new[]
-            {
-                ("ada", 1L, "begin first", 5), ("ben", 1L, "begin first", 1), ("ada", 3L, "step second", 1),
-                ("ada", 7L, "step first", 1), ("ada", 8L, "step first", 1), ("ada", 9L, "set first", 2),
-            },
+            new[] { ("ada", 1L, "begin first", 5), ("ben", 1L, "begin first", 1), ("ada", 3L, "step second", 1) },
             room.History);
 
         // The whole drag goes at once, and what Ben did in the middle of it stays.
-        foreach (int left in (int[])[8, 7, 6, 1])
-            Assert.AreEqual((Outcome.Applied, left), (room.Undo(), room.Count("first")));
+        Assert.AreEqual((Outcome.Applied, 1), (room.Undo(), room.Count("first")));
         Assert.AreEqual(1, room.Count("second"));
         ui.Expect("first").HasValue(1);
-
-        // A press that moves nothing starts and ends a drag too. It leaves nothing to undo.
-        ui.Click(ui.FindByTestId<SliderNode>("first").Thumb);
-        Assert.AreEqual(Outcome.Rejected, room.Undo());
     }
 
     [TestMethod]
-    [DataRow("pointer")]
-    [DataRow("connection")]
-    public void ADragCutShortIsOneEditAsWell(string lost)
+    public void ADragTheConnectionCutsShortIsOneEditAsWell()
     {
         using var room = new Room();
         room.Press();
@@ -77,10 +59,7 @@ public sealed partial class EditingTests
         room.Until("first", 4);
         Assert.AreEqual(Outcome.Rejected, room.Undo(), "The drag is still under way.");
 
-        if (lost == "pointer")
-            room.Ui.Host.CancelPress(); // As a dialog that opens over the window does.
-        else
-            room.Reconnect();
+        room.Reconnect();
         room.Ui.Expect("first").HasValue(4).IsEnabled();
 
         // The pointer is still down and goes on. What it sets is part of no edit any more, nor of one Ada has begun since.

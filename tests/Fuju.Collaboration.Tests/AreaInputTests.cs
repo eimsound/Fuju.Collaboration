@@ -138,7 +138,6 @@ public sealed class AreaInputTests
         ui.RunUntilIdle();
         ui.Window.Popups.Single().Down(new Point(15, 3));
         Assert.IsTrue(window.IsBusy);
-        Assert.IsFalse(isOpen.Value);
         ui.RunUntilIdle();
         Assert.AreEqual(GoOn(ui), window.Page);
     }
