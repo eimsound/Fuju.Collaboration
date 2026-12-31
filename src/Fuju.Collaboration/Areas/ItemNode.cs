@@ -23,6 +23,9 @@ internal sealed class ItemNode : Node
 
     public Rect InWindow => _node.BoundsInWindow;
 
+    /// <summary>Whether the item is only still painted, as one that fades out of a list it was removed from.</summary>
+    public bool IsLeaving => AreaNode.IsGoing(_node);
+
     public static void Attach(Node node, ItemNode item)
     {
         node.AttachFragment(item);

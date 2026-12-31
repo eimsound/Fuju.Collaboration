@@ -18,27 +18,52 @@ public sealed class AreaTests
         ListNode<int, int> ada = null!, ben = null!;
         var known = new Signal<int[]>([.. Enumerable.Range(0, 200).Reverse().Where(static id => id != 150)]);
         using var pair = new Pair(
-            people => ada = Rows(people, static () => Enumerable.Range(0, 200), static _ => 40).Padding(0, 16),
-            people => ben = Rows(people, () => known.Value, static id => 30 + (id % 7 * 20)));
+            people => ada = Rows(people, static () => Enumerable.Range(0, 200), static _ => 40.3f).Padding(0, 16),
+            people => ben = Rows(people, () => known.Value, static id => 30.7f + (id % 7 * 20)));
         pair.BenWindow.Follow(pair.AdaAtBen);
 
-        ada.ScrollTo(0, (100 * 40) + 10); // A quarter of row 100 is out of sight. Ben has no node for it yet.
+        ada.ScrollTo(0, 100.25f * 40.3f); // A quarter of row 100 is out of sight. Ben has no node for it yet.
         pair.Settle();
         Rect row = pair.At("ben", 100);
-        Assert.AreEqual(-0.25f * row.Height, row.Y, 0.5f);
+        Assert.AreEqual(-0.25f * row.Height, row.Y, 0.05f);
 
-        ada.ScrollBy(0, 65); // Seven eighths of row 101. It is above the other one in Ben's list.
+        ada.ScrollBy(0, 1.625f * 40.3f); // Seven eighths of row 101. It is above the other one in Ben's list.
         pair.Settle();
         row = pair.At("ben", 101);
-        Assert.AreEqual(-0.875f * row.Height, row.Y, 0.5f);
+        Assert.AreEqual(-0.875f * row.Height, row.Y, 0.05f);
 
-        ada.ScrollTo(0, (150 * 40) + 20); // Ben's list does not have this row, so it stays where it is.
+        ada.ScrollBy(0, 0.12f * 40.3f); // Less than a pixel of row 101 is left in sight.
+        pair.Settle();
+        row = pair.At("ben", 101);
+        Assert.AreEqual(-0.995f * row.Height, row.Y, 0.05f);
+
+        ada.ScrollTo(0, 150.5f * 40.3f); // Ben's list does not have this row, so it stays where it is.
         pair.Settle();
         Assert.AreEqual(row, pair.At("ben", 101));
         known.Value = [.. Enumerable.Range(0, 200).Reverse()];
         pair.Settle();
         row = pair.At("ben", 150);
-        Assert.AreEqual(-0.5f * row.Height, row.Y, 0.5f, "The news of where Ada is came before the row did.");
+        Assert.AreEqual(-0.5f * row.Height, row.Y, 0.05f, "The news of where Ada is came before the row did.");
+    }
+
+    [TestMethod]
+    public void AFollowerGoesOnToAnotherRowAsSoonAsOneIsRemovedThoughThatFadesOut()
+    {
+        ListNode<int, int> ada = null!;
+        var rows = new Signal<int[]>([.. Enumerable.Range(0, 200)]);
+        using var pair = new Pair(
+            people => ada = List(() => rows.Value, static id => id, static id => Stack(Text($"{id}")).Height(40).SharedItem(id)
+                    .Exit(static s => s.Opacity(0), Fuju.Fluent.FluentMotion.ControlNormal))
+                .SharedArea(people, "list"),
+            people => Rows(people, static () => Enumerable.Range(0, 200), static _ => 40));
+        pair.BenWindow.Follow(pair.AdaAtBen);
+        ada.ScrollTo(0, 100 * 40);
+        pair.Settle();
+
+        rows.Value = [.. rows.Value.Where(static id => id != 100)]; // The rows after it stay where they are.
+        pair.Ui.Window.Frame();
+        pair.Carry();
+        Assert.AreEqual("99", pair.AdaAtBen.View.Areas.Single().Item);
     }
 
     [TestMethod]
@@ -47,18 +72,18 @@ public sealed class AreaTests
         ListNode<int, int> ada = null!, ben = null!;
         IReadOnlyList<PointerMark> marks = [];
         using var pair = new Pair(
-            people => ada = Sections(people, header: 24, row: 40),
+            people => ada = Sections(people, header: 24.4f, row: 40.3f),
             people => Stack(
-                ben = Sections(people, header: 36, row: 60).Padding(0, 20),
+                ben = Sections(people, header: 36.6f, row: 60.7f).Padding(0, 20),
                 Text(() => $"{(marks = people.Marks(static _ => Color.Black)).Count}")));
         pair.BenWindow.Follow(pair.AdaAtBen);
 
         ada.ScrollToIndex(13);
         pair.Settle();
-        ada.ScrollBy(0, 20); // Half of row 13 is under the header.
+        ada.ScrollBy(0, 20.15f); // Half of row 13 is under the header.
         pair.Settle();
         Assert.AreEqual(20, pair.At("ben", 10).Y);
-        Assert.AreEqual(pair.At("ben", 10).Bottom, pair.At("ben", 13).Y + 30, 0.5f);
+        Assert.AreEqual(pair.At("ben", 10).Bottom, pair.At("ben", 13).Y + 30.35f, 0.05f);
 
         pair.BenWindow.StopFollowing();
         pair.AdaWindow.Follow(pair.BenAtAda);
@@ -66,7 +91,7 @@ public sealed class AreaTests
         pair.Settle();
         ben.ScrollBy(0, 15);
         pair.Settle();
-        Assert.AreEqual(pair.At("ada", 20).Bottom, pair.At("ada", 25).Y + 10, 0.5f);
+        Assert.AreEqual(pair.At("ada", 20).Bottom, pair.At("ada", 25).Y + 10, 0.05f);
 
         pair.AdaWindow.StopFollowing();
         ada.ScrollTo(0, 0);
@@ -78,7 +103,7 @@ public sealed class AreaTests
         Assert.AreEqual(0, marks.Count, "Row 1 is under the header, where a pointer would seem to be on that.");
         ben.ScrollBy(0, -60);
         pair.Settle();
-        Assert.AreEqual(pair.At("ben", 1).Y + 30, marks.Single().Tip!.Value.Y, 0.5f);
+        Assert.AreEqual(pair.At("ben", 1).Y + 30.35f, marks.Single().Tip!.Value.Y, 0.05f);
 
         static ListNode<int, int> Sections(Participants people, float header, float row) =>
             Rows(people, static () => Enumerable.Range(0, 200), id => id % 10 == 0 ? header : row).StickyHeaders(static id => id % 10 == 0);
@@ -103,7 +128,7 @@ public sealed class AreaTests
         Select("text", 400, 3); // From the middle of a word to that of another, far below.
         pair.Settle();
         IsMarked(3, 400);
-        Assert.AreEqual(At(3).X, marks[0].Selection[0].X, 0.5f);
+        Assert.AreEqual(At(3).X, marks[0].Selection[0].X, 0.05f);
 
         ben.ScrollBy(0, 211); // The marks are at the lines in the very frame that shows these there.
         pair.Ui.Window.Frame();
@@ -113,7 +138,7 @@ public sealed class AreaTests
         ben.ScrollTo(0, 0);
         pair.Settle();
         Assert.AreEqual(0, marks[0].Selection.Single().Width);
-        Assert.AreEqual(At(5).X, marks[0].Selection.Single().X, 0.5f);
+        Assert.AreEqual(At(5).X, marks[0].Selection.Single().X, 0.05f);
 
         Select("password", 2, 4); // Where its characters are is nobody's business.
         pair.Settle();
@@ -159,7 +184,7 @@ public sealed class AreaTests
         }
 
         Assert.IsNotNull(row);
-        Assert.AreEqual(-750, row.BoundsInWindow.Y, 0.5f);
+        Assert.AreEqual(-750, row.BoundsInWindow.Y, 0.05f);
     }
 
     [TestMethod]
@@ -203,14 +228,14 @@ public sealed class AreaTests
         pair.Settle();
         Rect there = pair.At("ben", 2);
         Assert.AreEqual("Ada", marks.Single().Name);
-        Assert.AreEqual(there.X + (there.Width * 0.25f), marks[0].Tip!.Value.X, 0.5f);
-        Assert.AreEqual(there.Y + (there.Height * 0.75f), marks[0].Tip!.Value.Y, 0.5f);
+        Assert.AreEqual(there.X + (there.Width * 0.25f), marks[0].Tip!.Value.X, 0.05f);
+        Assert.AreEqual(there.Y + (there.Height * 0.75f), marks[0].Tip!.Value.Y, 0.05f);
 
         ben.ScrollBy(0, 40); // The pointer stays with the row, also in the frame that scrolls.
         pair.Ui.Window.Frame();
         Assert.AreEqual(there.Y - 40, pair.At("ben", 2).Y);
         there = pair.At("ben", 2);
-        Assert.AreEqual(there.Y + (there.Height * 0.75f), marks.Single().Tip!.Value.Y, 0.5f);
+        Assert.AreEqual(there.Y + (there.Height * 0.75f), marks.Single().Tip!.Value.Y, 0.05f);
         pair.Settle();
 
         pair.Ui.Window.Down(at); // The item a person holds is marked for as long as they hold it.
@@ -222,7 +247,7 @@ public sealed class AreaTests
 
         ada.ScrollBy(0, 40); // The pointer rests, and another row comes under it.
         pair.Settle();
-        Assert.AreEqual(pair.At("ben", 3).Y + (there.Height * 0.75f), marks.Single().Tip!.Value.Y, 0.5f);
+        Assert.AreEqual(pair.At("ben", 3).Y + (there.Height * 0.75f), marks.Single().Tip!.Value.Y, 0.05f);
 
         ada.ScrollBy(0, 4 * 40); // Row 7 is private.
         pair.Settle();

@@ -8,7 +8,7 @@ namespace Fuju.Collaboration;
 /// </summary>
 internal sealed class AreaNode : Node
 {
-    private const float Rounding = 0.5f; // What is less than this in sight is there only because positions are rounded.
+    private const float Inexact = 0.02f; // What is less than this in sight is there only because floats are inexact.
 
     private static readonly ContextKey<AreaNode?> s_around = new(null);
 
@@ -74,7 +74,7 @@ internal sealed class AreaNode : Node
     {
         node.AttachFragment(area);
         node.Provide(s_around, area);
-        node.AddInteractionFollower(area);
+        node.OnHoverChanged(area.HoverChanged);
         node.OnPointerMoved(area.Moved);
         node.OnScroll(area.Scrolled, first: true);
     }
@@ -125,7 +125,7 @@ internal sealed class AreaNode : Node
 
         // A list moves in its next layout, and an item can be a part of a row that is only created there: go again until
         // that changes nothing. A row may also come later than the news that they are looking at it.
-        ItemNode? item = goal.Item is { } name ? Items.GetValueOrDefault(name) : null;
+        ItemNode? item = goal.Item is { } name ? ItemOf(name) : null;
         int index = goal.Item is null || item is not null ? -1 : IndexOf?.Invoke(goal.Item) ?? -1;
         if (goal == _goal && item == _goalItem && index == _goalIndex && showing == _arrived)
             return;
@@ -139,7 +139,7 @@ internal sealed class AreaNode : Node
     public Point? Find(in Place place)
     {
         ItemNode? item = null;
-        if (place.Item is not null && !Items.TryGetValue(place.Item, out item))
+        if (place.Item is not null && (item = ItemOf(place.Item)) is null)
             return null;
         Point at = item?.ToWindow(place.X, place.Y) ?? FromContent(place.X, place.Y);
         return SeenIn(item).Contains(at) ? at : null;
@@ -148,7 +148,7 @@ internal sealed class AreaNode : Node
     /// <summary>Adds where the visible part of a selection is in the window: the item, or each line of the text.</summary>
     public void Find(in SharedSelection selection, List<Rect> to)
     {
-        if (!Items.TryGetValue(selection.Item, out ItemNode? item))
+        if (ItemOf(selection.Item) is not { } item)
             return;
         Rect seen = SeenIn(item);
         if (selection.IsText && item.AddText(selection.Anchor, selection.Caret, seen, to))
@@ -225,29 +225,35 @@ internal sealed class AreaNode : Node
         return area;
     }
 
-    /// <summary>
-    /// Whether the node is only still painted: it, or something around it, plays the animation it goes away with. A popup
-    /// goes with the page it was opened on.
-    /// </summary>
-    private bool IsLeaving()
+    /// <summary>Whether a node, or something around it, plays the animation it goes away with.</summary>
+    public static bool IsGoing(Node node)
     {
-        for (Node? at = _node; at is not null; at = at.Parent)
+        for (Node? at = node; at is not null; at = at.Parent)
         {
             if (at.IsExiting)
                 return true;
         }
 
-        return WindowHost != WindowHost!.TopLevel && _mountedOn != (Shared!.Window.Page, Shared.Window.IsPrivate);
+        return false;
     }
 
-    // The node's hover or press changed. Fuju tells no handler that the pointer left.
-    protected override void OnStateSourceChanged()
+    /// <summary>
+    /// Whether the node is only still painted: it, or something around it, plays the animation it goes away with. A popup
+    /// goes with the page it was opened on.
+    /// </summary>
+    private bool IsLeaving() => IsGoing(_node) ||
+        (WindowHost != WindowHost!.TopLevel && _mountedOn != (Shared!.Window.Page, Shared.Window.IsPrivate));
+
+    private void HoverChanged(bool isOver)
     {
-        if (_node.IsHovered || Shared is null)
+        if (isOver || Shared is null)
             return;
         _pointer = null;
         Shared.Pointer = null;
     }
+
+    /// <summary>The node of an item, or null for one that is not here or is only painted until it has faded out of a list.</summary>
+    private ItemNode? ItemOf(string name) => Items.TryGetValue(name, out ItemNode? item) && !item.IsLeaving ? item : null;
 
     /// <summary>Whether a node belongs to what this area shares, and the item it is in, if any.</summary>
     private bool IsShared(Node node, out ItemNode? item)
@@ -288,7 +294,7 @@ internal sealed class AreaNode : Node
     {
         foreach (ItemNode item in Private)
         {
-            if (Clip(item.InWindow, area) is { Width: > Rounding, Height: > Rounding })
+            if (Clip(item.InWindow, area) is { Width: > Inexact, Height: > Inexact })
                 return true;
         }
 
@@ -356,7 +362,7 @@ internal sealed class AreaNode : Node
         foreach (ItemNode item in Items.Values.Concat(Private))
         {
             Rect at = item.InWindow;
-            if (Clip(at, area) is not { Width: > Rounding, Height: > Rounding })
+            if (Clip(at, area) is not { Width: > Inexact, Height: > Inexact } || (item.Name is not null && item.IsLeaving))
                 continue;
             float x = IsLeadingRight ? area.Right - at.Right : at.X - area.X;
             float y = at.Y - area.Y;
