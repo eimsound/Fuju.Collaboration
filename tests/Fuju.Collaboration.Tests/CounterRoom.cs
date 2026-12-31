@@ -172,7 +172,8 @@ internal sealed class CounterRoom : IAsyncDisposable
         return person;
     }
 
-    private void Pulse() => Interlocked.Exchange(ref _next, NewSignal()).SetResult();
+    /// <summary>Has those who wait in <see cref="Until"/> look again.</summary>
+    public void Pulse() => Interlocked.Exchange(ref _next, NewSignal()).SetResult();
 
     private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 

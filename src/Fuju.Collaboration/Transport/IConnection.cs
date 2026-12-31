@@ -39,6 +39,9 @@ public interface IConnection : IAsyncDisposable
     /// </summary>
     /// <param name="cancellationToken">Ends the wait. No message is lost: the next receive returns it.</param>
     /// <returns>The message, in memory that belongs to the caller and that the connection never touches again.</returns>
-    /// <exception cref="IOException">The connection broke. Messages may have been lost.</exception>
+    /// <exception cref="IOException">
+    /// The connection broke. Messages may have been lost. An <see cref="InvalidDataException"/> as its cause says that the
+    /// other side sent something the connection does not take, which is told apart as <see cref="ConnectionEnd.BadMessage"/>.
+    /// </exception>
     ValueTask<ReadOnlyMemory<byte>?> ReceiveAsync(CancellationToken cancellationToken = default);
 }

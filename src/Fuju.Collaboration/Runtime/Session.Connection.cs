@@ -6,6 +6,8 @@ public sealed partial class Session
     // that opening a window full of readings does not keep the next operation from being sent.
     private const int Capacity = 256;
 
+    private const string CannotBeUsed = "The host sent a message that cannot be used.";
+
     // The connection that counts. What any other still delivers is ignored.
     private Line? _line;
 
@@ -43,7 +45,7 @@ public sealed partial class Session
                         () => Continue(line));
                 line.MaxMessageBytes = connection.MaxMessageBytes;
                 if (_line is { } replaced)
-                    Drop(replaced, new IOException("A newer connection took the place of this one."));
+                    Drop(replaced, new IOException("A newer connection took the place of this one."), ConnectionEnd.Replaced);
                 _line = line;
             }
         }
@@ -62,7 +64,8 @@ public sealed partial class Session
             {
                 Drop(line, new IOException(_watched is null
                     ? "The connection did not take the request to join."
-                    : "The connection did not take the request to join, which names every target that is watched."));
+                    : "The connection did not take the request to join, which names every target that is watched."),
+                    ConnectionEnd.Failed);
             }
         }
 
@@ -83,7 +86,7 @@ public sealed partial class Session
         lock (_gate)
         {
             if (line.Step != Step.Open)
-                Drop(line, new OperationCanceledException(cancellationToken));
+                Drop(line, new OperationCanceledException(cancellationToken), ConnectionEnd.Left);
         }
 
         Notify();
@@ -100,7 +103,18 @@ public sealed partial class Session
         void Lost()
         {
             lock (_gate)
-                Drop(line, new IOException("The connection was closed."));
+            {
+                ConnectionEnd end = line.Link.End;
+                Exception? fault = line.Link.Fault;
+                Drop(line, new IOException(end switch
+                {
+                    ConnectionEnd.Broken => "The connection broke.",
+                    ConnectionEnd.BadMessage => CannotBeUsed,
+                    ConnectionEnd.Failed => "A message of the host could not be dealt with.",
+                    _ => "The connection was closed.",
+                }, fault), end);
+            }
+
             Drain();
         }
     }
@@ -130,7 +144,7 @@ public sealed partial class Session
         lock (_gate)
         {
             if (ReferenceEquals(line, _line) && !Take(line, packet))
-                Drop(line, new IOException("The host sent a message that cannot be used."));
+                Drop(line, new IOException(CannotBeUsed), ConnectionEnd.BadMessage);
             _notices.Enqueue(() => handled.TrySetResult());
         }
 
@@ -274,7 +288,7 @@ public sealed partial class Session
         {
             line.Inspecting = number;
             if (!line.Link.Post(new Packet(Kind.Inspect, Id: number)))
-                Drop(line, new IOException("The connection did not take a question about an earlier request."));
+                Drop(line, new IOException("The connection did not take a question about an earlier request."), ConnectionEnd.Failed);
             return;
         }
 
@@ -292,6 +306,7 @@ public sealed partial class Session
             Sync(line);
         }
 
+        SetEnd(ConnectionEnd.None);
         SetOnline(true);
         foreach ((OperationRecord record, long subscription) in line.Records)
             RaiseRecorded(record, subscription);
@@ -317,8 +332,15 @@ public sealed partial class Session
             _online.Value = value;
     }
 
+    private void SetEnd(ConnectionEnd value)
+    {
+        _lastEnd = value;
+        if (IsTracked)
+            _connectionEnd.Value = (int)value;
+    }
+
     // Under the lock. Gives up a connection, if it is the one that counts. The requests that wait can still be asked about.
-    private void Drop(Line line, Exception reason)
+    private void Drop(Line line, Exception reason, ConnectionEnd end)
     {
         if (!ReferenceEquals(line, _line))
             return;
@@ -337,6 +359,7 @@ public sealed partial class Session
             }
         }
 
+        _notices.Enqueue(() => SetEnd(end));
         if (line.Step != Step.Open)
         {
             _notices.Enqueue(() => line.Opened.TrySetException(reason));
@@ -346,6 +369,12 @@ public sealed partial class Session
         _notices.Enqueue(() => SetOnline(false));
         if (!_disposed)
             _notices.Enqueue(() => Raise(Disconnected));
+
+        // Whoever was joining has it in the exception.
+        if (end is ConnectionEnd.BadMessage or ConnectionEnd.Failed)
+            _notices.Enqueue(() => Report(reason));
+        else if (end == ConnectionEnd.Broken)
+            _notices.Enqueue(() => Write(reason));
     }
 
     // Under the lock. The participation is over: the host refused, or the session is disposed. What it showed goes before
@@ -354,6 +383,7 @@ public sealed partial class Session
     private void End(string reason)
     {
         _ended ??= reason;
+        ConnectionEnd end = _disposed ? ConnectionEnd.Left : ConnectionEnd.Ended;
         var gone = new Stored[_views.Count];
         int count = 0;
         foreach (string target in _views.Keys)
@@ -365,12 +395,12 @@ public sealed partial class Session
             Show(gone);
         });
         if (_line is { Step: Step.Open } open)
-            Drop(open, new IOException(reason));
+            Drop(open, new IOException(reason), end);
         foreach (KeyValuePair<long, Pending> request in _pending)
             Finish(request.Value, new Receipt(request.Key, Outcome.Unknown, Reason: reason));
         _pending.Clear();
         if (_line is { } joining)
-            Drop(joining, _disposed ? new ObjectDisposedException(nameof(Session), reason) : new UnauthorizedAccessException(reason));
+            Drop(joining, _disposed ? new ObjectDisposedException(nameof(Session), reason) : new UnauthorizedAccessException(reason), end);
     }
 
     /// <summary>One connection and how far it has come.</summary>

@@ -26,6 +26,9 @@ public sealed partial class Host
         // Known to this participant's session only, and asked for when it returns.
         public readonly string Credential = credential;
         public Line? Line;
+
+        // Of the last connection. Changed inside the lock.
+        public ConnectionEnd End;
         public volatile bool IsForgotten;
 
         // The highest request number used. It outlives the answers, and nothing up to it ever runs again.
@@ -104,7 +107,8 @@ public sealed partial class Host
     /// </param>
     /// <param name="cancellationToken">Gives up waiting for the participant and ends the connection.</param>
     /// <exception cref="InvalidOperationException">The participant was refused, for the reason the message gives.</exception>
-    /// <exception cref="IOException">The connection ended first.</exception>
+    /// <exception cref="IOException">The connection ended first. The cause is what it failed with, if it was not closed: an
+    /// <see cref="InvalidDataException"/> for a message that cannot be read.</exception>
     /// <exception cref="ObjectDisposedException">The host is disposed.</exception>
     public Task AcceptAsync(IConnection connection, string participant, CancellationToken cancellationToken = default)
     {
@@ -203,7 +207,7 @@ public sealed partial class Host
         using (cancellationToken.UnsafeRegister((_, token) =>
         {
             if (line.Accepted.TrySetCanceled(token))
-                Enter(() => End(line, new OperationCanceledException(token)));
+                Enter(() => End(line, new OperationCanceledException(token), ConnectionEnd.Left));
         }, null))
             await line.Accepted.Task.ConfigureAwait(false);
     }
@@ -222,7 +226,7 @@ public sealed partial class Host
             catch (Exception exception)
             {
                 // Better no connection than one that waits for an answer which will not come.
-                End(line, exception);
+                End(line, exception, ConnectionEnd.Failed);
                 Report(exception);
             }
 
@@ -279,7 +283,7 @@ public sealed partial class Host
         }
         else
         {
-            End(line, new InvalidOperationException($"'{line.Participant}' sent a message that has no place here."), NoPlace);
+            End(line, new InvalidOperationException($"'{line.Participant}' sent a message that has no place here."), ConnectionEnd.BadMessage, NoPlace);
         }
     }
 
@@ -287,7 +291,7 @@ public sealed partial class Host
     {
         if (packet.Name != _contract)
         {
-            End(line, new InvalidOperationException($"'{line.Participant}' was made for another contract than '{_contract}'."),
+            End(line, new InvalidOperationException($"'{line.Participant}' was made for another contract than '{_contract}'."), ConnectionEnd.Ended,
                 $"The host was made for the contract '{_contract}'.");
             return;
         }
@@ -299,7 +303,8 @@ public sealed partial class Host
             }
             catch (InvalidDataException)
             {
-                End(line, new InvalidOperationException($"'{line.Participant}' asked for readings in a way that makes no sense."), NoPlace);
+                End(line, new InvalidOperationException($"'{line.Participant}' asked for readings in a way that makes no sense."),
+                    ConnectionEnd.BadMessage, NoPlace);
                 return;
             }
             line.WatchedLength = line.Watches.Keys.Sum(static target => (long)target.Length);
@@ -329,13 +334,13 @@ public sealed partial class Host
         }
         if (refusal is not null)
         {
-            End(line, new InvalidOperationException(refusal), refusal);
+            End(line, new InvalidOperationException(refusal), ConnectionEnd.Ended, refusal);
             return;
         }
 
         // The connection before this one goes first: nothing it still delivers counts.
         if (member!.Line is { } previous)
-            End(previous, new IOException("The participant returned on another connection."));
+            End(previous, new IOException("The participant returned on another connection."), ConnectionEnd.Replaced);
 
         // Everyone else first. This connection is not open yet: it is told nothing before its own first picture is made.
         if (line.Watches is null)
@@ -355,11 +360,12 @@ public sealed partial class Host
                 line.Member = member;
                 line.Stage = Stage.Loading;
                 member.Line = line;
+                member.End = ConnectionEnd.None;
             }
         }
         if (!known)
         {
-            End(line, new InvalidOperationException(ParticipationEnded), ParticipationEnded);
+            End(line, new InvalidOperationException(ParticipationEnded), ConnectionEnd.Ended, ParticipationEnded);
             return;
         }
         if (!Post(line, new Packet(Kind.Welcome, Actor: member.Name, Detail: member.Credential)))
@@ -378,21 +384,38 @@ public sealed partial class Host
     // The link has closed, whoever closed it. What it received before has been dealt with.
     private void Lost(Line line)
     {
-        var error = new IOException("The connection ended before the participant had joined.");
+        ConnectionEnd end = line.Link.End;
+        Exception? fault = line.Link.Fault;
+        var error = new IOException("The connection ended before the participant had joined.", fault);
 
         // When the host has ended it, the host is about to say why.
         if (line.Stage != Stage.Ended)
             line.Accepted.TrySetException(error);
         Enter(() =>
         {
-            End(line, error);
+            bool wasReady = line.Stage == Stage.Ready;
+            End(line, error, end);
+            if (wasReady)
+                Explain(line, end, fault);
             lock (_gate)
                 _lines.Remove(line);
         });
     }
 
+    // Says why the connection of a participant who had joined was lost, unless it was simply closed. Whoever was joining has
+    // it in the exception.
+    private void Explain(Line line, ConnectionEnd end, Exception? fault)
+    {
+        if (end == ConnectionEnd.BadMessage)
+            Report(new InvalidOperationException($"'{line.Participant}' sent a message that cannot be read.", fault));
+        else if (end == ConnectionEnd.Failed)
+            Report(fault!);
+        else if (end == ConnectionEnd.Broken)
+            WriteTrace(new IOException($"The connection to '{line.Participant}' broke.", fault));
+    }
+
     // Ends a connection once. A participant who is still joining is told why.
-    private void End(Line line, Exception error, string? refusal = null)
+    private void End(Line line, Exception error, ConnectionEnd end, string? refusal = null)
     {
         Stage stage;
         lock (_gate)
@@ -404,6 +427,7 @@ public sealed partial class Host
             if (line.Member is { } member && member.Line == line)
             {
                 member.Line = null;
+                member.End = member.IsForgotten ? ConnectionEnd.Ended : end;
                 if (stage == Stage.Ready)
                     LoseChannels(member.Name);
                 else if (line.IsNew && _members.GetValueOrDefault(member.Name) == member)
@@ -443,7 +467,7 @@ public sealed partial class Host
     private void Leave(Member member)
     {
         if (member.Line is { } line)
-            End(line, new IOException(ParticipationEnded));
+            End(line, new IOException(ParticipationEnded), ConnectionEnd.Ended);
     }
 
     // Inside the lock, where the channels expect it.

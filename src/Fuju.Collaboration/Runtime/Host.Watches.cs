@@ -74,7 +74,7 @@ public sealed partial class Host
         // is new before it takes back what is old, so there is room for both. Beyond that it does not keep to anything.
         if (watches.Count >= 2 * ReadingSelection.Limit || line.WatchedLength + target.Length > 2L * line.MaxMessageBytes)
         {
-            End(line, new InvalidOperationException($"'{line.Participant}' watches more readings than a connection may."),
+            End(line, new InvalidOperationException($"'{line.Participant}' watches more readings than a connection may."), ConnectionEnd.BadMessage,
                 "These are more readings than a connection may watch.");
             return;
         }

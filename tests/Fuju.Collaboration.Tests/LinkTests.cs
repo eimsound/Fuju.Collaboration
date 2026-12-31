@@ -626,14 +626,17 @@ public sealed class LinkTests
     }
 
     [TestMethod]
-    [DataRow("left")]
-    [DataRow("damaged")]
-    [DataRow("joined")]
-    [DataRow("threw")]
-    [DataRow("closed")]
-    public async Task ALinkEndsOnceAndReleasesItsConnection(string why)
+    [DataRow("left", ConnectionEnd.Closed)]
+    [DataRow("unsent", ConnectionEnd.Closed)]
+    [DataRow("broken", ConnectionEnd.Broken)]
+    [DataRow("damaged", ConnectionEnd.BadMessage)]
+    [DataRow("joined", ConnectionEnd.BadMessage)]
+    [DataRow("long", ConnectionEnd.BadMessage)]
+    [DataRow("threw", ConnectionEnd.Failed)]
+    [DataRow("closed", ConnectionEnd.Left)]
+    public async Task ALinkEndsOnceSaysWhyAndReleasesItsConnection(string why, ConnectionEnd expected)
     {
-        var connection = new HeldConnection();
+        var connection = new HeldConnection { Broken = why is "unsent" or "broken" };
         int packets = 0, ends = 0;
         var link = new Link(
             connection, 4,
@@ -644,6 +647,21 @@ public sealed class LinkTests
         {
             case "left":
                 connection.Arrive(null);
+                break;
+            case "unsent":
+                // The other side has left: the send fails first, and then the receiving end says why.
+                link.Post(Record(1));
+                connection.Let();
+                await UntilAsync(() => !link.Post(Reading("x", 1), latest: true));
+                connection.Arrive(null);
+                break;
+            case "broken":
+                link.Post(Record(1));
+                connection.Let();
+                break;
+            case "long":
+                connection.ArriveBytes(new byte[connection.MaxMessageBytes + 1]);
+                connection.Arrive(Record(1));
                 break;
             case "damaged":
                 // Empty, which is not the same as the end of the connection.
@@ -672,6 +690,8 @@ public sealed class LinkTests
         Assert.AreEqual(1, ends);
         Assert.AreEqual(1, connection.Disposals);
         Assert.AreEqual(why == "threw" ? 1 : 0, packets);
+        Assert.AreEqual(expected, link.End);
+        Assert.AreEqual(expected is not (ConnectionEnd.Closed or ConnectionEnd.Left), link.Fault is not null);
         Assert.IsFalse(link.Post(Record(3)));
     }
 
@@ -846,7 +866,7 @@ public sealed class LinkTests
             Overlapped |= Interlocked.Increment(ref _receives) > 1;
             byte[]? message = await _arriving.Reader.ReadAsync(Stuck ? CancellationToken.None : cancellationToken);
             Interlocked.Decrement(ref _receives);
-            return message is null ? null : new ReadOnlyMemory<byte>(message);
+            return message is null ? default(ReadOnlyMemory<byte>?) : new ReadOnlyMemory<byte>(message);
         }
 
         public ValueTask DisposeAsync()

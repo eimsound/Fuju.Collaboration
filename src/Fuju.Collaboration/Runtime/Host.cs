@@ -62,7 +62,7 @@ public sealed partial class Host : IAsyncDisposable
     /// <summary>
     /// Raised when a participant's connection has ended, for whatever reason, once for every <see cref="AcceptAsync"/>
     /// that completed. The participant can return until <see cref="Forget(string)"/>; the application decides what becomes of
-    /// their work in the meantime. Disposing the host does not raise it.
+    /// their work in the meantime. Disposing the host does not raise it. <see cref="ConnectionEndOf"/> says why it ended.
     /// </summary>
     public event Action<string>? Disconnected;
 
@@ -70,7 +70,8 @@ public sealed partial class Host : IAsyncDisposable
     /// Raised when a function given to the host threw, or a handler of one of its events. The host goes on: a failed
     /// permission counts as refused, a failed reading keeps the last value, and a failed operation is answered as failed,
     /// without the exception's text. Raised as well when a value begins to be longer than a participant's connection
-    /// carries, and when a participant is disconnected over a message that has no place.
+    /// carries, and when a participant is disconnected over a message that cannot be read or has no place. A connection that
+    /// breaks is no fault of either side: it is only noted in the trace.
     /// </summary>
     /// <remarks>
     /// Without a handler here the type of the exception and where it was thrown are written to
@@ -131,6 +132,19 @@ public sealed partial class Host : IAsyncDisposable
             _refreshing = true;
         }
         Enter(RefreshAll);
+    }
+
+    /// <summary>
+    /// Why a participant's last connection ended, also while <see cref="Disconnected"/> is raised for it.
+    /// <see cref="ConnectionEnd.None"/> while they are connected, and <see cref="ConnectionEnd.Ended"/> for a name that the
+    /// host knows no participation by, as after <see cref="Forget"/>.
+    /// </summary>
+    /// <param name="participant">The name of the participation.</param>
+    public ConnectionEnd ConnectionEndOf(string participant)
+    {
+        ArgumentNullException.ThrowIfNull(participant);
+        lock (_gate)
+            return _members.TryGetValue(participant, out Member? member) ? member.End : ConnectionEnd.Ended;
     }
 
     /// <summary>

@@ -297,7 +297,7 @@ public sealed partial class Host
             if (!accepted)
             {
                 // The application gave up waiting at the last moment.
-                End(line, new OperationCanceledException());
+                End(line, new OperationCanceledException(), ConnectionEnd.Left);
                 return;
             }
             foreach (Topic topic in TopicsFor(line))
@@ -360,7 +360,8 @@ public sealed partial class Host
             // not come this far, so it is a matter of the names in it.
             End(line, new InvalidOperationException(packet.Target.Length > 0
                 ? $"The message about '{packet.Target}' is longer than the connection to '{line.Participant}' carries."
-                : $"A message is longer than the connection to '{line.Participant}' carries."), "The content is longer than the connection carries.");
+                : $"A message is longer than the connection to '{line.Participant}' carries."), ConnectionEnd.Failed,
+                "The content is longer than the connection carries.");
         }
         return false;
     }

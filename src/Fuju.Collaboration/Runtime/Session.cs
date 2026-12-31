@@ -1,5 +1,3 @@
-using System.Diagnostics;
-
 namespace Fuju.Collaboration;
 
 /// <summary>
@@ -31,6 +29,8 @@ public sealed partial class Session : IAsyncDisposable
     private readonly string _contract;
     private readonly Signal<bool> _online = new(false);
     private volatile bool _isOnline;
+    private readonly Signal<int> _connectionEnd = new((int)ConnectionEnd.None);
+    private volatile ConnectionEnd _lastEnd;
 
     // What the participant may read, as it last arrived. The views show it.
     private Dictionary<string, Stored> _stored = new(StringComparer.Ordinal);
@@ -61,6 +61,11 @@ public sealed partial class Session : IAsyncDisposable
     /// <summary>Whether operations can be sent and the readings are up to date. A view that reads it follows it.</summary>
     public bool IsConnected => IsTracked ? _online.Value : _isOnline;
 
+    /// <summary>Why the last connection ended, or <see cref="ConnectionEnd.None"/> while it has not. It is known when
+    /// <see cref="Disconnected"/> is raised, and says as well why an attempt to reconnect failed. A view that reads it follows
+    /// it.</summary>
+    public ConnectionEnd ConnectionEnd => IsTracked ? (ConnectionEnd)_connectionEnd.Value : _lastEnd;
+
     /// <summary>Raised for every operation the host let this participant know of, its own included, in the host's order.
     /// Those that happen during a disconnection are not made up for: see <see cref="Disconnected"/>.</summary>
     public event Action<OperationRecord>? Recorded;
@@ -71,12 +76,15 @@ public sealed partial class Session : IAsyncDisposable
     public event Action<Receipt>? Completed;
 
     /// <summary>Raised when an established connection is lost or replaced. It comes after every record of that connection, so
-    /// it marks the gap in them. Disposing the session does not raise it.</summary>
+    /// it marks the gap in them. <see cref="ConnectionEnd"/> says why. Disposing the session does not raise it.</summary>
     public event Action? Disconnected;
 
     /// <summary>Raised when code of the application's threw while the session called it: a handler of an event of the session
     /// or of a <see cref="Reading{T}"/>, or a codec that could not read a value. The session goes on, and everyone else is
-    /// still told. Without a handler here the exception is written to <see cref="Trace"/>.</summary>
+    /// still told. Raised as well when the connection was given up over a message that cannot be used.</summary>
+    /// <remarks>Without a handler here the type of the exception and where it was thrown are written to
+    /// <see cref="System.Diagnostics.Trace"/>, and so is a connection that broke. The exception's text is not, since it can
+    /// quote what the host sent.</remarks>
     public event Action<Exception>? Faulted;
 
     /// <summary>Joins a host.</summary>
@@ -87,7 +95,8 @@ public sealed partial class Session : IAsyncDisposable
     /// <param name="cancellationToken">Gives up joining.</param>
     /// <returns>The session, once all permitted readings that fit the connection have arrived.</returns>
     /// <exception cref="UnauthorizedAccessException">The host refused.</exception>
-    /// <exception cref="IOException">The connection ended first.</exception>
+    /// <exception cref="IOException">The connection ended first. The cause is what it failed with, if it was not closed: an
+    /// <see cref="InvalidDataException"/> for a message that cannot be read.</exception>
     public static Task<Session> JoinAsync(IConnection connection, string contract, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(connection);
@@ -267,19 +276,9 @@ public sealed partial class Session : IAsyncDisposable
 
         if (!told)
             Write(exception);
-
-        static void Write(Exception exception)
-        {
-            try
-            {
-                Trace.WriteLine(exception);
-            }
-            catch (Exception)
-            {
-                // A listener of the application's failed as well: there is no one left to tell.
-            }
-        }
     }
+
+    private static void Write(Exception exception) => FaultTrace.Write("Fuju.Collaboration.Session", exception);
 
     private void Raise<T>(Action<T>? handlers, T argument)
     {

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using static Fuju.Collaboration.Tests.CounterRoom;
 
 namespace Fuju.Collaboration.Tests;
@@ -278,6 +279,7 @@ public sealed class ReconnectTests
 
         b.Wire.ToGuest.Release();
         await room.Until(() => b.Losses.Items.Length == 1);
+        Assert.AreEqual(ConnectionEnd.Behind, room.Host.ConnectionEndOf("B"));
         OperationRecord[] told = b.Records.Items;
         Assert.IsLessThan(Presses, told.Length);
         CollectionAssert.AreEqual(a.Records.Items[..told.Length], told);
@@ -285,5 +287,86 @@ public sealed class ReconnectTests
         await room.ReturnAsync(b);
         Assert.AreEqual(Presses, b.Count.Value);
         Assert.AreEqual(Outcome.Applied, (await Soon(b.Press().Completion)).Outcome);
+    }
+
+    // The two ends of a connection learn of its end apart, and each says what it saw. What was sent stays out of the trace.
+    [TestMethod]
+    [DoNotParallelize]
+    public async Task EitherEndSaysWhyAConnectionEndedAndQuotesNothingOfWhatWasSent()
+    {
+        const string Secret = "secret";
+        byte[] bad = PacketFormat.Write(new Packet(Kind.Welcome, Secret));
+        byte[] damaged = [.. bad, 1];
+        using var trace = new StringWriter();
+        using var listener = new TextWriterTraceListener(TextWriter.Synchronized(trace));
+        Trace.Listeners.Add(listener);
+        try
+        {
+            await using var room = new CounterRoom();
+            CounterRoom.Log<Exception> hostFaults = room.ExpectFaults();
+            Person a = await room.JoinAsync("A");
+            var ends = new CounterRoom.Log<ConnectionEnd>();
+            room.Host.Disconnected += who =>
+            {
+                ends.Add(room.Host.ConnectionEndOf(who));
+                room.Pulse();
+            };
+            room.Host.Faulted += _ => room.Pulse();
+            Assert.AreEqual(ConnectionEnd.None, a.Session.ConnectionEnd);
+            Assert.AreEqual(ConnectionEnd.None, room.Host.ConnectionEndOf("A"));
+
+            // The network goes.
+            await a.Wire.CutAsync();
+            await LostAsync(1);
+            Assert.AreEqual(ConnectionEnd.Closed, a.Session.ConnectionEnd);
+            Assert.AreEqual(ConnectionEnd.Closed, ends.Items[^1]);
+            Assert.IsEmpty(hostFaults.Items);
+
+            // Something that is no packet, and something that has no place.
+            int lost = 1, faults = 0;
+            foreach (byte[] message in new[] { damaged, bad })
+            {
+                await room.ReturnAsync(a);
+                Assert.AreEqual(ConnectionEnd.None, a.Session.ConnectionEnd);
+                Assert.AreEqual(ConnectionEnd.None, room.Host.ConnectionEndOf("A"));
+                await a.Wire.ToHost.SendAsync(message);
+                await LostAsync(++lost);
+                Assert.AreEqual(ConnectionEnd.BadMessage, ends.Items[^1]);
+                Assert.AreEqual(ConnectionEnd.Closed, a.Session.ConnectionEnd);
+                await room.Until(() => hostFaults.Items.Length == faults + 1);
+                faults++;
+
+                await room.ReturnAsync(a);
+                await a.Wire.ToGuest.SendAsync(message);
+                await LostAsync(++lost);
+                Assert.AreEqual(ConnectionEnd.BadMessage, a.Session.ConnectionEnd);
+                Assert.AreEqual(ConnectionEnd.Closed, ends.Items[^1]);
+            }
+
+            // Whoever tries to return is told in the exception, and the session keeps it.
+            var wire = new CounterRoom.Wire(room);
+            Task returning = a.Session.ReconnectAsync(wire.Guest);
+            await wire.ToGuest.SendAsync(damaged);
+            IOException told = await Assert.ThrowsExactlyAsync<IOException>(() => CounterRoom.Soon(returning));
+            Assert.IsInstanceOfType<InvalidDataException>(told.InnerException);
+            Assert.AreEqual(ConnectionEnd.BadMessage, a.Session.ConnectionEnd);
+
+            await room.ReturnAsync(a);
+            room.Host.Forget("A");
+            await LostAsync(lost + 1);
+            Assert.AreEqual(ConnectionEnd.Ended, ends.Items[^1]);
+            Assert.AreEqual(ConnectionEnd.Ended, room.Host.ConnectionEndOf("A"));
+
+            Task LostAsync(int times) => room.Until(() => a.Losses.Items.Length == times && ends.Items.Length == times);
+        }
+        finally
+        {
+            Trace.Listeners.Remove(listener);
+        }
+
+        string written = trace.ToString();
+        StringAssert.Contains(written, "Fuju.Collaboration.Session: ");
+        StringAssert.Contains(written, typeof(InvalidDataException).FullName);
+        Assert.DoesNotContain(Secret, written);
     }
 }

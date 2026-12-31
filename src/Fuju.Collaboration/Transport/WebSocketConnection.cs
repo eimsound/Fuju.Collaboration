@@ -127,7 +127,7 @@ internal sealed class WebSocketConnection : QueuedConnection
     // The other side broke the rules of the connection. It learns why, and this side's receive fails.
     private Task RefuseAsync(WebSocketCloseStatus status, string reason)
     {
-        End(new IOException(reason));
+        End(new IOException(reason, new InvalidDataException(reason)));
         return _socket.CloseOutputAsync(status, reason, CancellationToken.None);
     }
 

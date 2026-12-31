@@ -1,5 +1,3 @@
-using System.Diagnostics;
-using System.Text;
 using Fuju;
 
 namespace Fuju.Collaboration;
@@ -108,29 +106,8 @@ public sealed partial class Host
             WriteTrace(exception);
     }
 
-    // For when nobody listens. The text of an exception can quote what a participant sent, so only its type and where it was
-    // thrown are written. One that was never thrown is the host's own, and its text quotes nothing.
-    private static void WriteTrace(Exception exception)
-    {
-        try
-        {
-            var text = new StringBuilder("Fuju.Collaboration.Host: ");
-            if (exception.StackTrace is null)
-            {
-                text.Append(exception.Message);
-            }
-            else
-            {
-                for (Exception? cause = exception; cause is not null; cause = cause.InnerException)
-                    text.Append(cause.GetType()).AppendLine().AppendLine(cause.StackTrace);
-            }
-            Trace.WriteLine(text.ToString());
-        }
-        catch (Exception)
-        {
-            // A listener of the application's failed as well: there is no one left to tell.
-        }
-    }
+    // For when nobody listens.
+    private static void WriteTrace(Exception exception) => FaultTrace.Write("Fuju.Collaboration.Host", exception);
 
     // A function that cannot answer does not permit.
     private bool Permits(Func<string, bool> permission, string participant)

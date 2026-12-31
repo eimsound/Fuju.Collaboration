@@ -48,6 +48,8 @@ internal sealed class Link : IAsyncDisposable
     private bool _wantsRoom;
     private bool _started;
     private bool _refusing;
+    private ConnectionEnd _end;
+    private Exception? _fault;
 
     // The application's packet of which some pieces are sent.
     private LinkedListNode<Entry>? _begun;
@@ -83,6 +85,28 @@ internal sealed class Link : IAsyncDisposable
         _receive = receive;
         _closed = closed;
         _writable = writable;
+    }
+
+    /// <summary>Why the link closed. It is known when the callback for the end is called.</summary>
+    internal ConnectionEnd End
+    {
+        get
+        {
+            lock (_gate)
+                return _end;
+        }
+    }
+
+    /// <summary>
+    /// The exception behind <see cref="End"/>, if there was one. Its text can quote what the other side sent.
+    /// </summary>
+    internal Exception? Fault
+    {
+        get
+        {
+            lock (_gate)
+                return _fault;
+        }
     }
 
     /// <summary>Begins to send and to receive. What was posted before is sent first.</summary>
@@ -264,7 +288,7 @@ internal sealed class Link : IAsyncDisposable
     private async Task RunAsync()
     {
         Task receiving = ReceiveAllAsync();
-        Task sending = SendAllAsync();
+        Task<Exception?> sending = SendAllAsync();
         try
         {
             // Sending ends when Close has let the backlog go out, or when it fails. In the second case the other side may
@@ -280,6 +304,10 @@ internal sealed class Link : IAsyncDisposable
             // The connection is stuck. Disposing of it ends what is still under way.
         }
 
+        // A send also fails when the other side has closed the connection. What the receiving end said of it comes first.
+        if (sending is { IsCompletedSuccessfully: true, Result: { } failure })
+            Settle(ConnectionEnd.Broken, failure);
+        Settle(ConnectionEnd.Left);
         Close();
         Discard(static _ => true);
         try
@@ -301,7 +329,19 @@ internal sealed class Link : IAsyncDisposable
         }
     }
 
-    private async Task SendAllAsync()
+    // The first reason counts. Once the owner has closed the link, whatever fails is a consequence of that.
+    private void Settle(ConnectionEnd end, Exception? fault = null)
+    {
+        lock (_gate)
+        {
+            if (_end != ConnectionEnd.None)
+                return;
+            (_end, _fault) = _closing.Task.IsCompleted ? (ConnectionEnd.Left, null) : (end, fault);
+        }
+    }
+
+    // Returns what the sending failed with, or null when Close has let the backlog go out.
+    private async Task<Exception?> SendAllAsync()
     {
         try
         {
@@ -330,7 +370,7 @@ internal sealed class Link : IAsyncDisposable
                     }
                     else if (_refusing)
                     {
-                        return;
+                        return null;
                     }
                     else
                     {
@@ -353,14 +393,17 @@ internal sealed class Link : IAsyncDisposable
                     Forget(entry);
             }
         }
-        catch (Exception)
+        catch (Exception exception)
         {
             // The connection failed or the time was up. RunAsync closes the link.
+            return exception;
         }
     }
 
+    // However it returns, it has settled why. RunAsync closes the link.
     private async Task ReceiveAllAsync()
     {
+        ConnectionEnd failure = ConnectionEnd.Broken;
         try
         {
             var joiner = new PacketJoiner(_maxMessageBytes);
@@ -369,16 +412,26 @@ internal sealed class Link : IAsyncDisposable
                 // After Close, messages are taken only to let the other side go on while the backlog goes out.
                 if (_closing.Task.IsCompleted)
                     continue;
+                failure = ConnectionEnd.BadMessage;
                 if (message.Length > _maxMessageBytes)
-                    return;
+                    throw new InvalidDataException("The message is longer than the connection carries.");
                 Packet? packet = PacketJoiner.IsPiece(message.Span) ? joiner.Add(message.Span) : PacketFormat.Read(message.Span);
+                failure = ConnectionEnd.Failed;
                 if (packet is not null)
                     await _receive(packet).ConfigureAwait(false);
+                failure = ConnectionEnd.Broken;
             }
+
+            Settle(ConnectionEnd.Closed);
         }
-        catch (Exception)
+        catch (Exception exception)
         {
-            // The connection broke, the message is not a packet, or the handler threw. RunAsync closes the link.
+            // A connection that refuses a message says so by the cause of its exception. One that is given up because a send
+            // failed has nothing to say: the send has.
+            if (failure == ConnectionEnd.Broken && exception is IOException { InnerException: InvalidDataException })
+                failure = ConnectionEnd.BadMessage;
+            if (exception is not OperationCanceledException || !_deadline.IsCancellationRequested)
+                Settle(failure, exception);
         }
     }
 

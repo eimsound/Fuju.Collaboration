@@ -269,7 +269,7 @@ public sealed partial class Host
         if (line.Stage == Stage.Ended)
             return;
         if (line.Records.Count >= _capacity)
-            End(line, new IOException("The participant is too far behind."));
+            End(line, new IOException("The participant is too far behind."), ConnectionEnd.Behind);
         else
             line.Records.Add(record);
     }
